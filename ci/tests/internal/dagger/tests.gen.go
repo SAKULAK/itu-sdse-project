@@ -40,8 +40,11 @@ type Tests struct { // tests (../../:0:0)
 	// field again.
 	refetchID bool
 
-	baseImageAddress *string
-	id               *ID
+	baseImageAddress       *string
+	containerHasDeps       *Void
+	id                     *ID
+	loadDataHasMetadata    *Void
+	trainProducesArtifacts *Void
 }
 
 func (r *Tests) WithGraphQLQuery(q *querybuilder.Selection) *Tests {
@@ -71,6 +74,16 @@ func (r *Tests) Container() *Container {
 	q := r.query.Select("container")
 
 	return new(Container).WithGraphQLQuery(q)
+}
+
+// ContainerHasDeps checks that requirements.txt installed what the pipeline imports.
+func (r *Tests) ContainerHasDeps(ctx context.Context) error {
+	if r.containerHasDeps != nil {
+		return nil
+	}
+	q := r.query.Select("containerHasDeps")
+
+	return q.Execute(ctx)
 }
 
 // A unique identifier for this Tests.
@@ -126,4 +139,24 @@ func (r *Tests) UnmarshalJSON(bs []byte) error {
 	}
 	*r = Tests{query: selectNode(Connect().QueryBuilder(), id, "Tests")}
 	return nil
+}
+
+// LoadDataHasMetadata checks that LoadData returns a metadata CSV containing the columns required by load_image_dataset().
+func (r *Tests) LoadDataHasMetadata(ctx context.Context) error {
+	if r.loadDataHasMetadata != nil {
+		return nil
+	}
+	q := r.query.Select("loadDataHasMetadata")
+
+	return q.Execute(ctx)
+}
+
+// TrainProducesArtifacts checks that training produces the artifacts required by later pipeline stages.
+func (r *Tests) TrainProducesArtifacts(ctx context.Context) error {
+	if r.trainProducesArtifacts != nil {
+		return nil
+	}
+	q := r.query.Select("trainProducesArtifacts")
+
+	return q.Execute(ctx)
 }

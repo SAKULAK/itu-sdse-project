@@ -30,18 +30,33 @@ type Entrypoint implements ModuleEntrypoint {
 
   pub types: [TypeDef!]! {
     [
-      typeDef.withObject("Tests", sourceMap: sourceMap("main.go", 9, 6))
+      typeDef.withObject("Tests", sourceMap: sourceMap("main.go", 15, 6))
         .withFunction(
           function("Container", typeDef.withObject("Container"))
             .withDescription("A container with the source mounted, ready to build on.")
-            .withSourceMap(sourceMap("main.go", 31, 1))
+            .withSourceMap(sourceMap("main.go", 41, 1))
         )
-        .withField("BaseImageAddress", typeDef.withKind(TypeDefKind.STRING_KIND), description: "Image the build runs on.", sourceMap: sourceMap("main.go", 11, 2))
+        .withFunction(
+          function("ContainerHasDeps", typeDef.withKind(TypeDefKind.VOID_KIND).withOptional(true))
+            .withDescription("ContainerHasDeps checks that requirements.txt installed what the pipeline imports.")
+            .withSourceMap(sourceMap("main.go", 49, 1))
+        )
+        .withFunction(
+          function("LoadDataHasMetadata", typeDef.withKind(TypeDefKind.VOID_KIND).withOptional(true))
+            .withDescription("LoadDataHasMetadata checks that LoadData returns a metadata CSV containing the columns required by load_image_dataset().")
+            .withSourceMap(sourceMap("main.go", 61, 1))
+        )
+        .withFunction(
+          function("TrainProducesArtifacts", typeDef.withKind(TypeDefKind.VOID_KIND).withOptional(true))
+            .withDescription("TrainProducesArtifacts checks that training produces the artifacts required by later pipeline stages.")
+            .withSourceMap(sourceMap("main.go", 91, 1))
+        )
+        .withField("BaseImageAddress", typeDef.withKind(TypeDefKind.STRING_KIND), description: "Image the build runs on.", sourceMap: sourceMap("main.go", 17, 5))
         .withConstructor(
           function("", typeDef.withObject("Tests"))
-            .withSourceMap(sourceMap("main.go", 17, 1))
-            .withArg("ws", typeDef.withObject("Workspace"), sourceMap: sourceMap("main.go", 18, 2))
-            .withArg("baseImageAddress", typeDef.withKind(TypeDefKind.STRING_KIND), defaultValue: ("\"alpine:3.21\"" :: Dagger.JSON!), sourceMap: sourceMap("main.go", 20, 2))
+            .withSourceMap(sourceMap("main.go", 26, 1))
+            .withArg("ws", typeDef.withObject("Workspace"), sourceMap: sourceMap("main.go", 27, 5))
+            .withArg("baseImageAddress", typeDef.withKind(TypeDefKind.STRING_KIND), defaultValue: ("\"alpine:3.21\"" :: Dagger.JSON!), sourceMap: sourceMap("main.go", 29, 5))
         )
     ]
   }

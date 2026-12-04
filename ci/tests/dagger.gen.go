@@ -16,6 +16,9 @@ import (
 	"dagger/tests/internal/dagger"
 )
 
+// Deprecated: use explicit core constructors and generated module clients.
+var dag = dagger.Connect()
+
 func Tracer() trace.Tracer {
 	return otel.Tracer("dagger.io/sdk.go")
 }
@@ -48,9 +51,11 @@ func (r Tests) MarshalJSON() ([]byte, error) {
 	var concrete struct {
 		BaseImageAddress string
 		Source           *dagger.Directory
+		Workspace        *dagger.Workspace
 	}
 	concrete.BaseImageAddress = r.BaseImageAddress
 	concrete.Source = r.Source
+	concrete.Workspace = r.Workspace
 	return json.Marshal(&concrete)
 }
 
@@ -58,6 +63,7 @@ func (r *Tests) UnmarshalJSON(bs []byte) error {
 	var concrete struct {
 		BaseImageAddress string
 		Source           *dagger.Directory
+		Workspace        *dagger.Workspace
 	}
 	err := json.Unmarshal(bs, &concrete)
 	if err != nil {
@@ -65,6 +71,7 @@ func (r *Tests) UnmarshalJSON(bs []byte) error {
 	}
 	r.BaseImageAddress = concrete.BaseImageAddress
 	r.Source = concrete.Source
+	r.Workspace = concrete.Workspace
 	return nil
 }
 
@@ -91,6 +98,27 @@ func DaggerDispatch(ctx context.Context, parentJSON []byte, parentName string, f
 				panic(fmt.Errorf("%s: %w", "failed to unmarshal parent object", err))
 			}
 			return (*Tests).Container(&parent), nil
+		case "ContainerHasDeps":
+			var parent Tests
+			err = json.Unmarshal(parentJSON, &parent)
+			if err != nil {
+				panic(fmt.Errorf("%s: %w", "failed to unmarshal parent object", err))
+			}
+			return nil, (*Tests).ContainerHasDeps(&parent, ctx)
+		case "LoadDataHasMetadata":
+			var parent Tests
+			err = json.Unmarshal(parentJSON, &parent)
+			if err != nil {
+				panic(fmt.Errorf("%s: %w", "failed to unmarshal parent object", err))
+			}
+			return nil, (*Tests).LoadDataHasMetadata(&parent, ctx)
+		case "TrainProducesArtifacts":
+			var parent Tests
+			err = json.Unmarshal(parentJSON, &parent)
+			if err != nil {
+				panic(fmt.Errorf("%s: %w", "failed to unmarshal parent object", err))
+			}
+			return nil, (*Tests).TrainProducesArtifacts(&parent, ctx)
 		case "":
 			var parent Tests
 			err = json.Unmarshal(parentJSON, &parent)
