@@ -1,0 +1,6 @@
+name = "tests"
+include = []
+
+[entrypoint]
+  kind = "dang"
+  source = "./internal/dagger/entrypoint"
