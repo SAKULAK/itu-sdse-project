@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "files": {
+    "dagger.gen.go": "87462eb5fba51819ccfaed5e596b7dc5c736e00c511fb616e9f396446a51abe5",
+    "pipeline.gen.go": "29547251d62730ff3caed0133797649ffd40ba48a3dd28d276d0f768883d99e2"
+  }
+}
