@@ -14,3 +14,14 @@ main = true
 [sdks.go.scopes.ci]
 is-module = true
 name = "pipeline"
+
+[sdks.go.scopes."ci/tests"]
+is-module = true
+name = "tests"
+clients = ["./ci"]
+
+[sdks.go.scopes."ci/tests".settings]
+globalClient = true
+
+[modules.tests]
+source = "ci/tests"

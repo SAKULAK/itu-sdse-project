@@ -6,7 +6,7 @@ server's machine), checks /version and /health, then runs the drift check both
 locally and via the /drift endpoint.
 
 Start the API first (python -m bsops_the_final.serving), then from the project root:
-    python -m bsops_the_final.serving.smoke_test [BASE_URL]
+    python -m bsops_the_final.serving.smoke_test [BASE_URL [EXPECTED_TAG]]
 """
 
 import base64
@@ -23,24 +23,51 @@ from ..cfg import drift_default_days, inference_log_path, port, test_data_dir, t
 from .drift import detect_drift, load_baseline_stats, load_inference_logs
 
 
-def wait_until_ready(base_url):
-    # Wait for the scoring server to come up (loading torch takes a while)
-    for attempt in range(120):
+def wait_until_ready(base_url, expected_tag=None, timeout_seconds=600, poll_interval=None):
+    """Wait for /health (and /version matching expected_tag, if given) to be ready."""
+    if poll_interval is None:
+        poll_interval = 30 if expected_tag else 2
+    deadline = time.monotonic() + timeout_seconds
+    attempt = 0
+
+    while True:
         try:
-            r = requests.get(f"{base_url}/health", timeout=5)
+            r = requests.get(f"{base_url}/health", timeout=10)
             print(f"[{attempt}] /health -> {r.status_code} {r.text.strip()}")
             if r.status_code == 200:
-                print("Model server is ready!")
-                return
-            if r.status_code == 503 and r.headers.get("content-type", "").startswith(
+                if not expected_tag:
+                    print("Model server is ready!")
+                    return
+                r_ver = requests.get(f"{base_url}/version", timeout=10)
+                if r_ver.status_code == 200:
+                    current_tag = r_ver.json().get("image_tag")
+                    if current_tag == expected_tag:
+                        print(f"Model server is ready on tag {expected_tag!r}!")
+                        return
+                    print(
+                        f"[{attempt}] /version -> image_tag={current_tag!r}, "
+                        f"waiting for {expected_tag!r}..."
+                    )
+                else:
+                    print(f"[{attempt}] /version -> {r_ver.status_code}, retrying...")
+            elif r.status_code == 503 and r.headers.get("content-type", "").startswith(
                 "application/json"
             ):
                 if r.json().get("status") == "error":
                     raise RuntimeError(f"Scoring server failed to start: {r.text.strip()}")
         except requests.RequestException:
             print(f"[{attempt}] waiting for the API server...")
-        time.sleep(2)
-    raise TimeoutError(f"Model server at {base_url} did not become ready in time")
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(poll_interval, remaining))
+        attempt += 1
+
+    target = f" with tag {expected_tag!r}" if expected_tag else ""
+    raise TimeoutError(
+        f"Model server at {base_url}{target} did not become ready within {timeout_seconds}s"
+    )
 
 
 def test_endpoint(base_url, expected_tag=None):
@@ -60,7 +87,6 @@ def test_endpoint(base_url, expected_tag=None):
     infer_data = r.json()
     pprint(infer_data)
     preds = infer_data.get("predictions") if isinstance(infer_data, dict) else None
-    # The server nests the result: {"predictions": {"predictions": [...], "confidences": [...], ...}}
     if isinstance(preds, dict):
         preds = preds.get("predictions")
     if not isinstance(preds, list) or len(preds) != 1:
@@ -120,7 +146,7 @@ def check_drift(base_url):
 
 
 def main(base_url=f"http://localhost:{port}", expected_tag=None):
-    wait_until_ready(base_url)
+    wait_until_ready(base_url, expected_tag=expected_tag)
     test_endpoint(base_url, expected_tag=expected_tag)
     check_drift(base_url)
 
