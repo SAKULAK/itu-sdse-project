@@ -41,11 +41,13 @@ type functionSpec struct {
 }
 
 var functions = []functionSpec{
-	{Name: "tests", Receiver: "Tests", FnName: "", Args: map[string]argumentSpec{"ws": {Required: false, Default: "", Encoding: "string"}, "baseImageAddress": {Required: false, Default: "\"alpine:3.21\"", Encoding: "string"}}},
-	{Name: "container", Receiver: "Tests", FnName: "Container", Args: map[string]argumentSpec{}},
-	{Name: "containerHasDeps", Receiver: "Tests", FnName: "ContainerHasDeps", Args: map[string]argumentSpec{}},
-	{Name: "loadDataHasMetadata", Receiver: "Tests", FnName: "LoadDataHasMetadata", Args: map[string]argumentSpec{}},
-	{Name: "trainProducesArtifacts", Receiver: "Tests", FnName: "TrainProducesArtifacts", Args: map[string]argumentSpec{}},
+	{Name: "tests", Receiver: "Tests", FnName: "", Args: map[string]argumentSpec{"ws": {Required: false, Default: "", Encoding: "string"}}},
+	{Name: "testAll", Receiver: "Tests", FnName: "TestAll", Args: map[string]argumentSpec{}},
+	{Name: "testContainerDeps", Receiver: "Tests", FnName: "TestContainerDeps", Args: map[string]argumentSpec{}},
+	{Name: "testExport", Receiver: "Tests", FnName: "TestExport", Args: map[string]argumentSpec{}},
+	{Name: "testLoadData", Receiver: "Tests", FnName: "TestLoadData", Args: map[string]argumentSpec{}},
+	{Name: "testServingImage", Receiver: "Tests", FnName: "TestServingImage", Args: map[string]argumentSpec{}},
+	{Name: "testTrain", Receiver: "Tests", FnName: "TestTrain", Args: map[string]argumentSpec{}},
 }
 
 func main() {

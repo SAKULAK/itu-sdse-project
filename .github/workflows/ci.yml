@@ -10,7 +10,29 @@ permissions:
   packages: write
 
 jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@v7.0.0
+        with:
+          go-version: 1.27
+          cache: false
+      
+      - name: Install Dagger CLI
+        uses: dagger/dagger-for-github@v8.4.1
+        with:
+          version: "v1.0.0-beta.25"
+      
+      - name: Run tests
+        working-directory: ci/tests
+        run: go test . -v -count=1
+
   pipeline:
+    needs: tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code

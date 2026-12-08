@@ -9,22 +9,9 @@ import (
 	"github.com/dagger/querybuilder"
 )
 
-// TestsOpts contains options for Query.Tests
-type TestsOpts struct {
-
-	// Default: "alpine:3.21"
-	BaseImageAddress string
-}
-
-func (r *Query) Tests(ws *Workspace, opts ...TestsOpts) *Tests { // tests (../../:0:0)
+func (r *Query) Tests(ws *Workspace) *Tests { // tests (../../:0:0)
 	assertNotNil("ws", ws)
 	q := r.query.Select("tests")
-	for i := len(opts) - 1; i >= 0; i-- {
-		// `baseImageAddress` optional argument
-		if !querybuilder.IsZeroValue(opts[i].BaseImageAddress) {
-			q = q.Arg("baseImageAddress", opts[i].BaseImageAddress)
-		}
-	}
 	q = q.Arg("ws", ws)
 
 	return &Tests{
@@ -40,11 +27,13 @@ type Tests struct { // tests (../../:0:0)
 	// field again.
 	refetchID bool
 
-	baseImageAddress       *string
-	containerHasDeps       *Void
-	id                     *ID
-	loadDataHasMetadata    *Void
-	trainProducesArtifacts *Void
+	id                *ID
+	testAll           *Void
+	testContainerDeps *Void
+	testExport        *Void
+	testLoadData      *Void
+	testServingImage  *Void
+	testTrain         *Void
 }
 
 func (r *Tests) WithGraphQLQuery(q *querybuilder.Selection) *Tests {
@@ -54,36 +43,6 @@ func (r *Tests) WithGraphQLQuery(q *querybuilder.Selection) *Tests {
 		// must be reevaluated.
 		refetchID: true,
 	}
-}
-
-// Image the build runs on.
-func (r *Tests) BaseImageAddress(ctx context.Context) (string, error) {
-	if r.baseImageAddress != nil {
-		return *r.baseImageAddress, nil
-	}
-	q := r.query.Select("baseImageAddress")
-
-	var response string
-
-	q = q.Bind(&response)
-	return response, q.Execute(ctx)
-}
-
-// A container with the source mounted, ready to build on.
-func (r *Tests) Container() *Container {
-	q := r.query.Select("container")
-
-	return new(Container).WithGraphQLQuery(q)
-}
-
-// ContainerHasDeps checks that requirements.txt installed what the pipeline imports.
-func (r *Tests) ContainerHasDeps(ctx context.Context) error {
-	if r.containerHasDeps != nil {
-		return nil
-	}
-	q := r.query.Select("containerHasDeps")
-
-	return q.Execute(ctx)
 }
 
 // A unique identifier for this Tests.
@@ -141,22 +100,62 @@ func (r *Tests) UnmarshalJSON(bs []byte) error {
 	return nil
 }
 
-// LoadDataHasMetadata checks that LoadData returns a metadata CSV containing the columns required by load_image_dataset().
-func (r *Tests) LoadDataHasMetadata(ctx context.Context) error {
-	if r.loadDataHasMetadata != nil {
+// TestAll runs all pipeline tests concurrently.
+func (r *Tests) TestAll(ctx context.Context) error {
+	if r.testAll != nil {
 		return nil
 	}
-	q := r.query.Select("loadDataHasMetadata")
+	q := r.query.Select("testAll")
 
 	return q.Execute(ctx)
 }
 
-// TrainProducesArtifacts checks that training produces the artifacts required by later pipeline stages.
-func (r *Tests) TrainProducesArtifacts(ctx context.Context) error {
-	if r.trainProducesArtifacts != nil {
+// TestContainerDeps checks that requirements.txt installs what training and serving import.
+func (r *Tests) TestContainerDeps(ctx context.Context) error {
+	if r.testContainerDeps != nil {
 		return nil
 	}
-	q := r.query.Select("trainProducesArtifacts")
+	q := r.query.Select("testContainerDeps")
+
+	return q.Execute(ctx)
+}
+
+// TestExport checks that Export produces a servable model with version.json and baseline stats.
+func (r *Tests) TestExport(ctx context.Context) error {
+	if r.testExport != nil {
+		return nil
+	}
+	q := r.query.Select("testExport")
+
+	return q.Execute(ctx)
+}
+
+// TestLoadData checks that LoadData returns the metadata CSVs and image directories.
+func (r *Tests) TestLoadData(ctx context.Context) error {
+	if r.testLoadData != nil {
+		return nil
+	}
+	q := r.query.Select("testLoadData")
+
+	return q.Execute(ctx)
+}
+
+// TestServingImage starts ServingImage as a Dagger service and runs smoke_test.py against it.
+func (r *Tests) TestServingImage(ctx context.Context) error {
+	if r.testServingImage != nil {
+		return nil
+	}
+	q := r.query.Select("testServingImage")
+
+	return q.Execute(ctx)
+}
+
+// TestTrain checks that training produces mlflow-state/ and the required JSON artifacts.
+func (r *Tests) TestTrain(ctx context.Context) error {
+	if r.testTrain != nil {
+		return nil
+	}
+	q := r.query.Select("testTrain")
 
 	return q.Execute(ctx)
 }

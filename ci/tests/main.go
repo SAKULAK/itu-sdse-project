@@ -1,113 +1,168 @@
 package tests
 
 import (
-    "context"
-    "encoding/csv"
-    "encoding/json"
-    "fmt"
-    "strings"
-    "slices"
+	"context"
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
 
-    "dagger.io/dagger/core"
-    "dagger/tests/internal/dagger"
+	"dagger/tests/internal/dagger"
+
+	"golang.org/x/sync/errgroup"
 )
 
 type Tests struct {
-    // Image the build runs on.
-    BaseImageAddress string
+	// +private
+	Source *dagger.Directory
 
-    // +private
-    Source *dagger.Directory
-
-    // +private
-    Workspace *dagger.Workspace
+	// +private
+	Workspace *dagger.Workspace
 }
 
-func New(
-    ws *dagger.Workspace,
-    // +default="alpine:3.21"
-    baseImageAddress string,
-) *Tests {
-    return &Tests{
-        BaseImageAddress: baseImageAddress,
-        Workspace: ws,
-        Source: ws.Directory("/", dagger.WorkspaceDirectoryOpts{
-            Exclude: []string{"**/.git", "**/.dagger", "**/vendor"},
-        }),
-    }
+func New(ws *dagger.Workspace) *Tests {
+	return &Tests{
+		Workspace: ws,
+		Source: ws.Directory("/", dagger.WorkspaceDirectoryOpts{
+			Gitignore: true,
+			Include:   []string{"bsops_the_final/", "tests/", "scripts/", "infra/"},
+			Exclude:   []string{"**/__pycache__", "**/.pytest_cache"},
+		}),
+	}
 }
 
-// A container with the source mounted, ready to build on.
-func (m *Tests) Container() *dagger.Container {
-    return core.NewContainer().
-        From(m.BaseImageAddress).
-        WithDirectory("/src", m.Source).
-        WithWorkdir("/src")
+func assertCSVColumns(contents, path string, required []string) error {
+	header, err := csv.NewReader(strings.NewReader(contents)).Read()
+	if err != nil {
+		return fmt.Errorf("cannot read %s header: %w", path, err)
+	}
+	cols := make(map[string]bool, len(header))
+	for _, col := range header {
+		cols[col] = true
+	}
+	for _, req := range required {
+		if !cols[req] {
+			return fmt.Errorf("%s is missing column %q", path, req)
+		}
+	}
+	return nil
 }
 
-// ContainerHasDeps checks that requirements.txt installed what the pipeline imports.
-func (m *Tests) ContainerHasDeps(ctx context.Context) error {
-    _, err := dag.Pipeline(m.Workspace).
-        Container().
-        WithExec([]string{
-            "python", "-c",
-            "import torch, torchvision, pandas, boto3, dvc",
-        }).
-        Sync(ctx)
-    return err
+func assertJSONFile(ctx context.Context, dir *dagger.Directory, path string, requiredKeys ...string) error {
+	contents, err := dir.File(path).Contents(ctx)
+	if err != nil {
+		return fmt.Errorf("cannot read %s: %w", path, err)
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(contents), &obj); err != nil {
+		return fmt.Errorf("%s contains invalid JSON: %w", path, err)
+	}
+	for _, k := range requiredKeys {
+		if _, ok := obj[k]; !ok {
+			return fmt.Errorf("%s is missing key %q", path, k)
+		}
+	}
+	return nil
 }
 
-// LoadDataHasMetadata checks that LoadData returns a metadata CSV containing the columns required by load_image_dataset().
-func (m *Tests) LoadDataHasMetadata(ctx context.Context) error {
-    data := dag.Pipeline(m.Workspace).LoadData()
-
-    contents, err := data.File("images/metadata.csv").Contents(ctx)
-    if err != nil {
-        return fmt.Errorf("cannot read images/metadata.csv: %w", err)
-    }
-
-    reader := csv.NewReader(strings.NewReader(contents))
-
-    header, err := reader.Read()
-    if err != nil {
-        return fmt.Errorf("cannot read metadata CSV header: %w", err)
-    }
-
-    columns := make(map[string]bool)
-    for _, col := range header {
-        columns[col] = true
-    }
-
-    for _, col := range []string{"filename", "class"} {
-        if !columns[col] {
-            return fmt.Errorf("metadata.csv is missing column %q", col)
-        }
-    }
-
-    return nil
+// TestContainerDeps checks that requirements.txt installs what training and serving import.
+func (m *Tests) TestContainerDeps(ctx context.Context) error {
+	_, err := dag.Pipeline(m.Workspace).
+		Container().
+		WithExec([]string{
+			"python", "-c",
+			"import torch, torchvision, pandas, boto3, dvc, mlflow, fastapi, uvicorn, scipy, PIL, requests",
+		}).
+		Sync(ctx)
+	return err
 }
 
-// TrainProducesArtifacts checks that training produces the artifacts required by later pipeline stages.
-func (m *Tests) TrainProducesArtifacts(ctx context.Context) error {
-    out := dag.Pipeline(m.Workspace).Train()
+// TestLoadData checks that LoadData returns the metadata CSVs and image directories.
+func (m *Tests) TestLoadData(ctx context.Context) error {
+	data := dag.Pipeline(m.Workspace).LoadData()
 
-    entries, err := out.Entries(ctx)
-    if err != nil {
-        return fmt.Errorf("cannot read Train output: %w", err)
-    }
+	for _, csvPath := range []string{"images/metadata.csv", "test/metadata.csv"} {
+		contents, err := data.File(csvPath).Contents(ctx)
+		if err != nil {
+			return fmt.Errorf("cannot read %s: %w", csvPath, err)
+		}
+		if err := assertCSVColumns(contents, csvPath, []string{"filename", "class"}); err != nil {
+			return err
+		}
+	}
 
-    if !slices.Contains(entries, "mlflow-state/") {
-        return fmt.Errorf("Train output has no mlflow-state/ directory")
-    }
+	if _, err := data.Directory("images/raw").Entries(ctx); err != nil {
+		return fmt.Errorf("LoadData output missing images/raw/: %w", err)
+	}
+	return nil
+}
 
-    contents, err := out.File("artifacts/model_results.json").Contents(ctx)
-    if err != nil {
-        return fmt.Errorf("cannot read artifacts/model_results.json: %w", err)
-    }
+// TestTrain checks that training produces mlflow-state/ and the required JSON artifacts.
+func (m *Tests) TestTrain(ctx context.Context) error {
+	out := dag.Pipeline(m.Workspace).Train()
 
-    if !json.Valid([]byte(contents)) {
-        return fmt.Errorf("model_results.json contains invalid JSON")
-    }
+	entries, err := out.Entries(ctx)
+	if err != nil {
+		return fmt.Errorf("cannot read Train output: %w", err)
+	}
+	if !slices.Contains(entries, "mlflow-state/") {
+		return fmt.Errorf("Train output has no mlflow-state/ directory")
+	}
 
-    return nil
+	if err := assertJSONFile(ctx, out, "artifacts/model_results.json"); err != nil {
+		return err
+	}
+	return assertJSONFile(ctx, out, "artifacts/drift_baseline_stats.json")
+}
+
+// TestExport checks that Export produces a servable model with version.json and baseline stats.
+func (m *Tests) TestExport(ctx context.Context) error {
+	p := dag.Pipeline(m.Workspace)
+	out := p.Export(p.Train())
+
+	entries, err := out.Entries(ctx)
+	if err != nil {
+		return fmt.Errorf("cannot read Export output: %w", err)
+	}
+	if !slices.Contains(entries, "models/") {
+		return fmt.Errorf("Export output has no models/ directory")
+	}
+
+	if err := assertJSONFile(ctx, out, "models/model/version.json", "model_version", "trained_at"); err != nil {
+		return err
+	}
+	return assertJSONFile(ctx, out, "artifacts/drift_baseline_stats.json")
+}
+
+// TestServingImage starts ServingImage as a Dagger service and runs smoke_test.py against it.
+func (m *Tests) TestServingImage(ctx context.Context) error {
+	p := dag.Pipeline(m.Workspace)
+	exported := p.Export(p.Train())
+
+	svc := p.ServingImage(exported).
+		WithEnvVariable("IMAGE_TAG", "test-tag").
+		AsService()
+
+	_, err := p.Container().
+		WithDirectory("/src/bsops_the_final", m.Source.Directory("bsops_the_final")).
+		WithDirectory("/src/data", p.LoadData()).
+		WithServiceBinding("serving", svc).
+		WithExec([]string{
+			"python", "-m", "bsops_the_final.serving.smoke_test",
+			"http://serving:5001", "test-tag",
+		}).
+		Sync(ctx)
+	return err
+}
+
+// TestAll runs all pipeline tests concurrently.
+func (m *Tests) TestAll(ctx context.Context) error {
+	g, ctx := errgroup.WithContext(ctx)
+	g.Go(func() error { return m.TestContainerDeps(ctx) })
+	g.Go(func() error { return m.TestLoadData(ctx) })
+	g.Go(func() error { return m.TestTrain(ctx) })
+	g.Go(func() error { return m.TestExport(ctx) })
+	g.Go(func() error { return m.TestServingImage(ctx) })
+	return g.Wait()
 }

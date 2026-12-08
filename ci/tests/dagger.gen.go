@@ -49,11 +49,9 @@ func convertSlice[I any, O any](in []I, f func(I) O) []O {
 
 func (r Tests) MarshalJSON() ([]byte, error) {
 	var concrete struct {
-		BaseImageAddress string
-		Source           *dagger.Directory
-		Workspace        *dagger.Workspace
+		Source    *dagger.Directory
+		Workspace *dagger.Workspace
 	}
-	concrete.BaseImageAddress = r.BaseImageAddress
 	concrete.Source = r.Source
 	concrete.Workspace = r.Workspace
 	return json.Marshal(&concrete)
@@ -61,15 +59,13 @@ func (r Tests) MarshalJSON() ([]byte, error) {
 
 func (r *Tests) UnmarshalJSON(bs []byte) error {
 	var concrete struct {
-		BaseImageAddress string
-		Source           *dagger.Directory
-		Workspace        *dagger.Workspace
+		Source    *dagger.Directory
+		Workspace *dagger.Workspace
 	}
 	err := json.Unmarshal(bs, &concrete)
 	if err != nil {
 		return err
 	}
-	r.BaseImageAddress = concrete.BaseImageAddress
 	r.Source = concrete.Source
 	r.Workspace = concrete.Workspace
 	return nil
@@ -91,34 +87,48 @@ func DaggerDispatch(ctx context.Context, parentJSON []byte, parentName string, f
 			fnName = ""
 		}
 		switch fnName {
-		case "Container":
+		case "TestAll":
 			var parent Tests
 			err = json.Unmarshal(parentJSON, &parent)
 			if err != nil {
 				panic(fmt.Errorf("%s: %w", "failed to unmarshal parent object", err))
 			}
-			return (*Tests).Container(&parent), nil
-		case "ContainerHasDeps":
+			return nil, (*Tests).TestAll(&parent, ctx)
+		case "TestContainerDeps":
 			var parent Tests
 			err = json.Unmarshal(parentJSON, &parent)
 			if err != nil {
 				panic(fmt.Errorf("%s: %w", "failed to unmarshal parent object", err))
 			}
-			return nil, (*Tests).ContainerHasDeps(&parent, ctx)
-		case "LoadDataHasMetadata":
+			return nil, (*Tests).TestContainerDeps(&parent, ctx)
+		case "TestExport":
 			var parent Tests
 			err = json.Unmarshal(parentJSON, &parent)
 			if err != nil {
 				panic(fmt.Errorf("%s: %w", "failed to unmarshal parent object", err))
 			}
-			return nil, (*Tests).LoadDataHasMetadata(&parent, ctx)
-		case "TrainProducesArtifacts":
+			return nil, (*Tests).TestExport(&parent, ctx)
+		case "TestLoadData":
 			var parent Tests
 			err = json.Unmarshal(parentJSON, &parent)
 			if err != nil {
 				panic(fmt.Errorf("%s: %w", "failed to unmarshal parent object", err))
 			}
-			return nil, (*Tests).TrainProducesArtifacts(&parent, ctx)
+			return nil, (*Tests).TestLoadData(&parent, ctx)
+		case "TestServingImage":
+			var parent Tests
+			err = json.Unmarshal(parentJSON, &parent)
+			if err != nil {
+				panic(fmt.Errorf("%s: %w", "failed to unmarshal parent object", err))
+			}
+			return nil, (*Tests).TestServingImage(&parent, ctx)
+		case "TestTrain":
+			var parent Tests
+			err = json.Unmarshal(parentJSON, &parent)
+			if err != nil {
+				panic(fmt.Errorf("%s: %w", "failed to unmarshal parent object", err))
+			}
+			return nil, (*Tests).TestTrain(&parent, ctx)
 		case "":
 			var parent Tests
 			err = json.Unmarshal(parentJSON, &parent)
@@ -132,14 +142,7 @@ func DaggerDispatch(ctx context.Context, parentJSON []byte, parentName string, f
 					panic(fmt.Errorf("%s: %w", "failed to unmarshal input arg ws", err))
 				}
 			}
-			var baseImageAddress string
-			if inputArgs["baseImageAddress"] != nil {
-				err = json.Unmarshal([]byte(inputArgs["baseImageAddress"]), &baseImageAddress)
-				if err != nil {
-					panic(fmt.Errorf("%s: %w", "failed to unmarshal input arg baseImageAddress", err))
-				}
-			}
-			return New(ws, baseImageAddress), nil
+			return New(ws), nil
 		default:
 			return nil, fmt.Errorf("unknown function %s", fnName)
 		}
