@@ -1,9 +1,9 @@
 package pipeline
 
-// Deployment stage: export the winning model, bake it into the serving image,
-// push the image to GHCR and roll it out on Azure Container Apps.
+// Deployment stage: bake the exported model into the serving image,
+// push the image to GHCR, roll it out on Azure Container Apps, and smoke test it.
 //
-// The Python logic lives in bsops_the_final (deployment/, serving/); the Azure CLI
+// The Python logic lives in bsops_the_final (serving/); the Azure CLI
 // steps live in scripts/azure/. These functions only wire them into containers.
 
 import (
@@ -16,29 +16,6 @@ import (
 
 	"dagger.io/dagger/core"
 )
-
-// Model selection, promotion and export (python -m bsops_the_final.deployment).
-//
-// Takes the output of Train (mlflow-state/ + artifacts/) and returns it with the
-// updated model registry plus models/model, the servable model with version.json.
-func (m *Pipeline) Export(
-	ctx context.Context,
-	// Output of Train: a directory holding mlflow-state/ and artifacts/.
-	trained *dagger.Directory,
-) (*dagger.Directory, error) {
-	ctr, err := m.Container().
-		WithDirectory("/src/bsops_the_final", m.Source.Directory("bsops_the_final")).
-		WithDirectory("/src", trained).
-		WithExec([]string{"python", "-m", "bsops_the_final.deployment"}).
-		Sync(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	return ctr.Directory("/src").Filter(core.DirectoryFilterOpts{
-		Include: []string{"mlflow-state/", "artifacts/", "models/"},
-	}), nil
-}
 
 // The model-serving image (replaces a Dockerfile): the package, the exported model and
 // the drift baseline. Serves on port 5001 via python -m bsops_the_final.serving.
