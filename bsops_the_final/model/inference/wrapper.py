@@ -214,8 +214,6 @@ class SimpleLoggingWrapper(mlflow.pyfunc.PythonModel):
                     "raw_output": float(prob),
                 }
                 self._log_request(log_entry)
-                if self.verbose:
-                    print(f"Error processing image {image_input}: {e}")
 
             except Exception as e:
                 if self.verbose:
