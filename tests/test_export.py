@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import cloudpickle
 import pandas as pd
 
 from bsops_the_final.deployment import export
@@ -62,11 +63,16 @@ class TestResolveModelUri(unittest.TestCase):
             export.resolve_model_uri()
 
 
+STUB_MODEL = {"stub": "model"}
+
+
 def fake_download(artifact_uri, dst_path):
-    """Pretend to download a model by writing an MLmodel file into dst_path."""
+    """Pretend to download a pyfunc model: an MLmodel file plus the pickled python_model."""
     model_dir = Path(dst_path) / "model_pyfunc"
     model_dir.mkdir()
     (model_dir / "MLmodel").write_text("flavors: {}")
+    with open(model_dir / "python_model.pkl", "wb") as f:
+        cloudpickle.dump(STUB_MODEL, f)
     return str(model_dir)
 
 
@@ -95,6 +101,18 @@ class TestExportModel(unittest.TestCase):
         self.assertTrue((Path(self.export_dir) / "MLmodel").exists())
         with open(Path(self.export_dir) / "version.json") as f:
             self.assertEqual(json.load(f), info)
+
+    @patch(f"{MODULE}.mlflow")
+    @patch(f"{MODULE}.resolve_model_uri", return_value=("runs:/abc/model_pyfunc", "test"))
+    @patch(f"{MODULE}.client")
+    def test_writes_standalone_model_pkl_for_validator(self, mock_client, _resolve, mock_mlflow):
+        mock_mlflow.artifacts.download_artifacts.side_effect = fake_download
+        mock_client.get_model_version_by_alias.side_effect = Exception("no alias")
+
+        export.export_model(version=1)
+
+        with open(Path(self.export_dir) / "model.pkl", "rb") as f:
+            self.assertEqual(cloudpickle.load(f), STUB_MODEL)
 
     @patch(f"{MODULE}.mlflow")
     @patch(f"{MODULE}.resolve_model_uri", return_value=("runs:/abc/model_pyfunc", "test"))
