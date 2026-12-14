@@ -91,14 +91,14 @@ The layout follows the [Cookiecutter Data Science](https://cookiecutter-data-sci
 
 ## Running the Go tests
 
-Run both modules from the repository root. The table-driven unit tests check image references, Azure deployment output, smoke-test arguments, CSV headers and JSON artifacts. They include success and error cases and run without Docker or Dagger.
+Run both modules from the repository root. The table-driven unit tests check image references, deployment arguments, Azure deployment output, smoke-test URLs and arguments, CSV headers and JSON artifacts. They include success and error cases and run without Docker or Dagger.
 
 ```bash
 go -C ci test -short -v -count=1 .
 go -C ci/tests test -short -v -count=1 .
 ```
 
-The PR workflow runs these tests first, then runs the integration test separately. The integration test requires Docker, Dagger and network access. It downloads data, trains and exports a model, and checks the serving container locally without publishing an image or deploying to Azure.
+Both workflows run the unit tests first. A failure stops the release before training, publishing or deployment. The PR workflow also runs the following integration test. It requires Docker, Dagger and network access to download data, train and export a model, and check the serving container locally without publishing an image or deploying to Azure.
 
 ```bash
 go -C ci/tests test -v -count=1 -run '^TestDaggerPipeline$' .

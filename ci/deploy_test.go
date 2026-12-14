@@ -26,6 +26,31 @@ func TestBuildImageReference(t *testing.T) {
 	}
 }
 
+func TestBuildDeployArgs(t *testing.T) {
+	tests := []struct {
+		name, owner, tag string
+		want             []string
+		wantErr          string
+	}{
+		{"commit SHA", "team", "20ac4e3", []string{"bash", "scripts/azure/deploy.sh", "team", "20ac4e3"}, ""},
+		{"preserve script inputs", "My-Team", "RC-1", []string{"bash", "scripts/azure/deploy.sh", "My-Team", "RC-1"}, ""},
+		{"missing owner", "", "latest", nil, "owner"},
+		{"blank owner", "  ", "latest", nil, "owner"},
+		{"missing tag", "team", "", nil, "tag"},
+		{"blank tag", "team", "\t", nil, "tag"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := buildDeployArgs(tt.owner, tt.tag)
+			checkError(t, err, tt.wantErr)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("buildDeployArgs() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestParseDeployOutput(t *testing.T) {
 	tests := []struct {
 		name, output  string
@@ -59,6 +84,11 @@ func checkStringResult(t *testing.T, got string, err error, want, wantErr string
 	if got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
+	checkError(t, err, wantErr)
+}
+
+func checkError(t *testing.T, err error, wantErr string) {
+	t.Helper()
 	if wantErr == "" {
 		if err != nil {
 			t.Errorf("unexpected error: %v", err)
@@ -70,21 +100,61 @@ func checkStringResult(t *testing.T, got string, err error, want, wantErr string
 	}
 }
 
-func TestBuildSmokeTestArgs(t *testing.T) {
-	const baseURL = "http://serving:5001"
+func TestValidateBaseURL(t *testing.T) {
 	tests := []struct {
-		name, tag string
-		want      []string
+		name, baseURL string
+		wantErr       bool
 	}{
-		{"without tag", "", []string{"python", "-m", "bsops_the_final.serving.smoke_test", baseURL}},
-		{"with tag", "test-tag", []string{"python", "-m", "bsops_the_final.serving.smoke_test", baseURL, "test-tag"}},
+		{"Azure HTTPS", "https://app.azurecontainerapps.io", false},
+		{"localhost with port", "http://localhost:5001", false},
+		{"Dagger service", "http://serving:5001", false},
+		{"empty URL", "", true},
+		{"missing scheme", "app.example", true},
+		{"missing hostname", "http://:5001", true},
+		{"unsupported scheme", "ftp://app.example", true},
+		{"malformed hostname", "https://bad host", true},
+		{"invalid port", "http://localhost:abc", true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := buildSmokeTestArgs(baseURL, tt.tag); !slices.Equal(got, tt.want) {
+			err := validateBaseURL(tt.baseURL)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("validateBaseURL(%q) error = %v, wantErr %v", tt.baseURL, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestBuildSmokeTestArgs(t *testing.T) {
+	const baseURL = "http://serving:5001"
+	tests := []struct {
+		name, url, tag string
+		want           []string
+		wantErr        bool
+	}{
+		{"without tag", baseURL, "", []string{"python", "-m", "bsops_the_final.serving.smoke_test", baseURL}, false},
+		{"with tag", baseURL, "test-tag", []string{"python", "-m", "bsops_the_final.serving.smoke_test", baseURL, "test-tag"}, false},
+		{"empty URL", "", "test-tag", nil, true},
+		{"relative URL", "/health", "", nil, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := buildSmokeTestArgs(tt.url, tt.tag)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("buildSmokeTestArgs() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if !slices.Equal(got, tt.want) {
 				t.Errorf("buildSmokeTestArgs() = %q, want %q", got, tt.want)
 			}
 		})
 	}
+}
+
+func TestSmokeTestRejectsInvalidURLBeforeLoadingData(t *testing.T) {
+	// No Dagger workspace is needed when the URL is invalid.
+	p := &Pipeline{}
+	got, err := p.SmokeTest(t.Context(), "", "test-tag")
+	checkStringResult(t, got, err, "", "valid HTTP(S) URL")
 }
