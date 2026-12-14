@@ -8,7 +8,9 @@ package pipeline
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -34,6 +36,23 @@ func (m *Pipeline) ServingImage(
 		WithDefaultArgs([]string{"python", "-m", "bsops_the_final.serving"})
 }
 
+func validateImageInputs(owner, tag string) error {
+	if strings.TrimSpace(owner) == "" {
+		return fmt.Errorf("image owner is required")
+	}
+	if strings.TrimSpace(tag) == "" {
+		return fmt.Errorf("image tag is required")
+	}
+	return nil
+}
+
+func buildImageReference(owner, tag string) (string, error) {
+	if err := validateImageInputs(owner, tag); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("ghcr.io/%s/model-serve:%s", strings.ToLower(owner), tag), nil
+}
+
 // Push the serving image to ghcr.io/<owner>/model-serve:<tag>. Returns the pushed image reference.
 //
 // +cache="never"
@@ -51,14 +70,24 @@ func (m *Pipeline) Publish(
 	// +optional
 	username string,
 ) (string, error) {
-	owner = strings.ToLower(owner)
+	ref, err := buildImageReference(owner, tag)
+	if err != nil {
+		return "", err
+	}
 	if username == "" {
-		username = owner
+		username = strings.ToLower(owner)
 	}
 	return m.ServingImage(exported).
 		WithEnvVariable("IMAGE_TAG", tag).
 		WithRegistryAuth("ghcr.io", username, token).
-		Publish(ctx, fmt.Sprintf("ghcr.io/%s/model-serve:%s", owner, tag))
+		Publish(ctx, ref)
+}
+
+func buildDeployArgs(owner, tag string) ([]string, error) {
+	if err := validateImageInputs(owner, tag); err != nil {
+		return nil, err
+	}
+	return []string{"bash", "scripts/azure/deploy.sh", owner, tag}, nil
 }
 
 // Deploy ghcr.io/<owner>/model-serve:<tag> to Azure Container Apps with scripts/azure/deploy.sh.
@@ -84,6 +113,10 @@ func (m *Pipeline) Deploy(
 	// +default="norwayeast"
 	location string,
 ) (string, error) {
+	args, err := buildDeployArgs(owner, tag)
+	if err != nil {
+		return "", err
+	}
 	return core.NewContainer().
 		From(azureCliImage).
 		WithDirectory("/src/scripts/azure", m.Source.Directory("scripts/azure")).
@@ -96,8 +129,40 @@ func (m *Pipeline) Deploy(
 		WithEnvVariable("AZ_LOC", location).
 		// Deploying has side effects: never reuse a cached run of this exec.
 		WithEnvVariable("CACHE_BUSTER", time.Now().UTC().Format(time.RFC3339Nano)).
-		WithExec([]string{"bash", "scripts/azure/deploy.sh", owner, tag}).
+		WithExec(args).
 		Stdout(ctx)
+}
+
+func parseDeployOutput(output string) (string, error) {
+	var info struct {
+		URL string `json:"url"`
+	}
+	if err := json.Unmarshal([]byte(output), &info); err != nil {
+		return "", fmt.Errorf("parse deploy output JSON: %w", err)
+	}
+	if err := validateBaseURL(info.URL); err != nil {
+		return "", fmt.Errorf("deploy output: %w", err)
+	}
+	return info.URL, nil
+}
+
+func validateBaseURL(baseURL string) error {
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return fmt.Errorf("expected a valid HTTP(S) URL with a hostname")
+	}
+	return nil
+}
+
+func buildSmokeTestArgs(baseURL, expectedTag string) ([]string, error) {
+	if err := validateBaseURL(baseURL); err != nil {
+		return nil, fmt.Errorf("smoke test: %w", err)
+	}
+	args := []string{"python", "-m", "bsops_the_final.serving.smoke_test", baseURL}
+	if expectedTag != "" {
+		args = append(args, expectedTag)
+	}
+	return args, nil
 }
 
 // SmokeTest runs bsops_the_final.serving.smoke_test against a running serving endpoint.
@@ -111,12 +176,11 @@ func (m *Pipeline) SmokeTest(
 	// +optional
 	expectedTag string,
 ) (string, error) {
-	dataDir := m.LoadData()
-
-	args := []string{"python", "-m", "bsops_the_final.serving.smoke_test", url}
-	if expectedTag != "" {
-		args = append(args, expectedTag)
+	args, err := buildSmokeTestArgs(url, expectedTag)
+	if err != nil {
+		return "", err
 	}
+	dataDir := m.LoadData()
 
 	return m.Container().
 		WithDirectory("/src/bsops_the_final", m.Source.Directory("bsops_the_final")).

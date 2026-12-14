@@ -3,8 +3,6 @@ package pipeline
 import (
 	"context"
 	"dagger/pipeline/internal/dagger"
-	"encoding/json"
-	"fmt"
 
 	"dagger.io/dagger/core"
 )
@@ -98,16 +96,11 @@ func (m *Pipeline) Release(
 		return ReleaseResult{ModelDirectory: exported, ImageRef: ref, DeployedUrl: ""}, err
 	}
 
-	var deployInfo struct {
-		URL string `json:"url"`
-	}
-	if err := json.Unmarshal([]byte(deployOut), &deployInfo); err != nil {
-		return ReleaseResult{ModelDirectory: exported, ImageRef: ref, DeployedUrl: ""}, fmt.Errorf("parse deploy output JSON: %w (output: %q)", err, deployOut)
+	deployedURL, err := parseDeployOutput(deployOut)
+	if err != nil {
+		return ReleaseResult{ModelDirectory: exported, ImageRef: ref}, err
 	}
 
-	if _, err := m.SmokeTest(ctx, deployInfo.URL, tag); err != nil {
-		return ReleaseResult{ModelDirectory: exported, ImageRef: ref, DeployedUrl: deployInfo.URL}, err
-	}
-
-	return ReleaseResult{ModelDirectory: exported, ImageRef: ref, DeployedUrl: deployInfo.URL}, nil
+	_, err = m.SmokeTest(ctx, deployedURL, tag)
+	return ReleaseResult{ModelDirectory: exported, ImageRef: ref, DeployedUrl: deployedURL}, err
 }

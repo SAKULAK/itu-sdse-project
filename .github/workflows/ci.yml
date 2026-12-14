@@ -22,6 +22,11 @@ jobs:
           go-version: 1.27
           cache: false
 
+      - name: Run Go unit tests
+        run: |
+          go -C ci test -short -v -count=1 .
+          go -C ci/tests test -short -v -count=1 .
+
       - name: Run Dagger pipeline
         uses: dagger/dagger-for-github@v8.4.1
         env:

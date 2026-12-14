@@ -6,6 +6,10 @@ import (
 )
 
 func TestDaggerPipeline(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping Dagger integration test in short mode")
+	}
+
 	cmd := exec.Command("dagger", "call", "-m", "./ci/tests", "test-all")
 	cmd.Dir = "../.."
 	out, err := cmd.CombinedOutput()

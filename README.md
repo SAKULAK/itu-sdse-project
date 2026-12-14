@@ -10,15 +10,15 @@ An end-to-end MLOps pipeline that trains a CNN to classify images of pharmaceuti
 
 ```
  DVC data ─► Train ─► Select / Promote ─► Export ─► Publish image ─► Deploy ─► Smoke test
- (LoadData)  (train)   (deployment/)      (models/)    (GHCR)        (Azure)   (/health, /invocations)
+ (LoadData)  (train)   (deployment/)      (models/)    (GHCR)        (Azure)   (/health, /infer, /version, /drift)
 ```
 
 1. **LoadData** – `dvc pull` restores the metadata CSVs, and `bsops_the_final.data.loader` downloads the images they reference.
-2. **Train** – `python -m bsops_the_final.train` trains a baseline and CNN candidates, logging runs and models to MLflow and computing drift-baseline statistics.
+2. **Train** – `python -m bsops_the_final.train` trains one CNN, logs the model and metrics to MLflow, and computes baseline statistics for drift detection.
 3. **Export** – `python -m bsops_the_final.deployment` selects the best model, promotes it in the MLflow registry and exports a servable `models/model`.
 4. **Publish** – the serving image is built by Dagger and pushed to `ghcr.io/<owner>/model-serve:<tag>`.
 5. **Deploy** – the image is rolled out to Azure Container Apps (`scripts/azure/`, `infra/azure/app.yaml`).
-6. **Smoke test** – the deployed endpoint is checked before the release counts as successful.
+6. **Smoke test** – the pipeline checks the deployed image tag, health, inference and drift. Following the [deployment notebook](./notebooks/02_deployment.ipynb), it sends a base64-encoded image in a JSON body (`{"instances": ["<base64 image>"]}`) to `POST /infer`. Both `/infer` and `/invocations` use the same handler.
 
 Each stage is a function in the Dagger `Pipeline` module (`ci/`), so they run the same locally and in CI.
 
@@ -59,7 +59,8 @@ The layout follows the [Cookiecutter Data Science](https://cookiecutter-data-sci
 │   ├── main.go             <- Pipeline module, base container, Release (end-to-end)
 │   ├── train.go            <- LoadData, Train, Export stages
 │   ├── deploy.go           <- ServingImage, Publish, Deploy, SmokeTest stages
-│   └── tests/              <- Dagger test module + Go test that runs `test-all`
+│   ├── deploy_test.go      <- Go unit tests for publishing, deployment and smoke-test arguments
+│   └── tests/              <- Go validation tests and Dagger integration suite
 │
 ├── tests/                  <- Python unit tests (data, utils, selection, promote, export, pipeline)
 ├── data/                   <- DVC-tracked data (pointer files only; contents are not in git)
@@ -86,40 +87,37 @@ The layout follows the [Cookiecutter Data Science](https://cookiecutter-data-sci
 ### Prerequisites
 
 - [Dagger CLI](https://docs.dagger.io/install) (the CI uses `v1.0.0-beta.25`) and Docker
-- Go (only needed to run the Dagger test suite)
+- Go 1.27 for the Go tests
+
+## Running the Go tests
+
+Run both modules from the repository root. The table-driven unit tests check image references, deployment arguments, Azure deployment output, smoke-test URLs and arguments, CSV headers and JSON artifacts. They include success and error cases and run without Docker or Dagger.
+
+```bash
+go -C ci test -short -v -count=1 .
+go -C ci/tests test -short -v -count=1 .
+```
+
+Both workflows run the unit tests first. A failure stops the release before training, publishing or deployment. The PR workflow also runs the following integration test. It requires Docker, Dagger and network access to download data, train and export a model, and check the serving container locally without publishing an image or deploying to Azure.
+
+```bash
+go -C ci/tests test -v -count=1 -run '^TestDaggerPipeline$' .
+```
 
 ## Running the code and generating the model artifact
 
-### Dagger (same as CI)
+### Generate the model locally
 
-Set the secrets as environment variables, then run the `release` function from the repository root using Dagger shell:
+Start Docker and run this command from the repository root with the Dagger CLI. It downloads the data, trains the CNN and exports the model using the same Dagger functions as CI. It requires network access but no GitHub or Azure credentials.
 
 ```bash
-export GITHUB_TOKEN=<token with write:packages>
-export AZURE_CLIENT_ID=<client-id>
-export AZURE_CLIENT_SECRET=<client-secret>
-export AZURE_TENANT_ID=<tenant-id>
-export AZURE_SUBSCRIPTION_ID=<subscription-id>
-
-dagger shell -c '
-  release
-    --owner=<github-user>
-    --tag=<tag>
-    --token=env://GITHUB_TOKEN
-    --client-id=env://AZURE_CLIENT_ID
-    --client-secret=env://AZURE_CLIENT_SECRET
-    --tenant-id=env://AZURE_TENANT_ID
-    --subscription-id=env://AZURE_SUBSCRIPTION_ID
-    --deploy=false
-  | model-directory
-  | directory models/model
-  | export ./models/model
-'
+dagger -c 'export --trained=$(train) | directory models/model | export ./out/model'
 ```
 
-Notes:
+The exported MLflow model is in `./out/model/`, which Git ignores. The file used by the course validator is `./out/model/model.pkl`.
 
-- `release` runs the full pipeline: load data (DVC) → train → export → publish the serving image to GHCR → (optionally) deploy to Azure → smoke test. Data is pulled automatically; no manual download is needed.
-- The model lands in `./models/model`.
-- `--deploy=false` skips the Azure deployment and smoke test, but the Azure arguments are still required parameters, so pass placeholder values if you have no Azure credentials. The publish step always runs, so `GITHUB_TOKEN` must be a token that can push packages (`write:packages`) to `ghcr.io/<owner>`.
-- The easiest way to get the model artifact without any local setup is to run the **CI** workflow in GitHub Actions (Actions → CI → *Run workflow*) and download the `model` artifact from the run. Otherwise, if running locally the model artifact will be in `./models/model`.
+### Download the model from GitHub Actions
+
+Open **Actions → CI**, select a successful run and download **model** from the **Artifacts** section. The archive contains `model.pkl`.
+
+The [CI workflow](./.github/workflows/ci.yml) runs on pushes to `main` and manual dispatch. Starting a new run also publishes the serving image to GHCR, deploys to Azure and runs the smoke test before uploading the artifact and running the course validator.
