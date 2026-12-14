@@ -59,7 +59,8 @@ The layout follows the [Cookiecutter Data Science](https://cookiecutter-data-sci
 │   ├── main.go             <- Pipeline module, base container, Release (end-to-end)
 │   ├── train.go            <- LoadData, Train, Export stages
 │   ├── deploy.go           <- ServingImage, Publish, Deploy, SmokeTest stages
-│   └── tests/              <- Dagger test module + Go test that runs `test-all`
+│   ├── deploy_test.go      <- Go unit tests for publishing, deployment and smoke-test arguments
+│   └── tests/              <- Go validation tests and Dagger integration suite
 │
 ├── tests/                  <- Python unit tests (data, utils, selection, promote, export, pipeline)
 ├── data/                   <- DVC-tracked data (pointer files only; contents are not in git)
@@ -86,7 +87,22 @@ The layout follows the [Cookiecutter Data Science](https://cookiecutter-data-sci
 ### Prerequisites
 
 - [Dagger CLI](https://docs.dagger.io/install) (the CI uses `v1.0.0-beta.25`) and Docker
-- Go (only needed to run the Dagger test suite)
+- Go 1.27 for the Go tests
+
+## Running the Go tests
+
+Run both modules from the repository root. The table-driven unit tests check image references, Azure deployment output, smoke-test arguments, CSV headers and JSON artifacts. They include success and error cases and run without Docker or Dagger.
+
+```bash
+go -C ci test -short -v -count=1 .
+go -C ci/tests test -short -v -count=1 .
+```
+
+The PR workflow runs these tests first, then runs the integration test separately. The integration test requires Docker, Dagger and network access. It downloads data, trains and exports a model, and checks the serving container locally without publishing an image or deploying to Azure.
+
+```bash
+go -C ci/tests test -v -count=1 -run '^TestDaggerPipeline$' .
+```
 
 ## Running the code and generating the model artifact
 

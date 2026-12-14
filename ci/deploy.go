@@ -8,7 +8,9 @@ package pipeline
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -34,6 +36,16 @@ func (m *Pipeline) ServingImage(
 		WithDefaultArgs([]string{"python", "-m", "bsops_the_final.serving"})
 }
 
+func buildImageReference(owner, tag string) (string, error) {
+	if strings.TrimSpace(owner) == "" {
+		return "", fmt.Errorf("image owner is required")
+	}
+	if strings.TrimSpace(tag) == "" {
+		return "", fmt.Errorf("image tag is required")
+	}
+	return fmt.Sprintf("ghcr.io/%s/model-serve:%s", strings.ToLower(owner), tag), nil
+}
+
 // Push the serving image to ghcr.io/<owner>/model-serve:<tag>. Returns the pushed image reference.
 //
 // +cache="never"
@@ -51,14 +63,17 @@ func (m *Pipeline) Publish(
 	// +optional
 	username string,
 ) (string, error) {
-	owner = strings.ToLower(owner)
+	ref, err := buildImageReference(owner, tag)
+	if err != nil {
+		return "", err
+	}
 	if username == "" {
-		username = owner
+		username = strings.ToLower(owner)
 	}
 	return m.ServingImage(exported).
 		WithEnvVariable("IMAGE_TAG", tag).
 		WithRegistryAuth("ghcr.io", username, token).
-		Publish(ctx, fmt.Sprintf("ghcr.io/%s/model-serve:%s", owner, tag))
+		Publish(ctx, ref)
 }
 
 // Deploy ghcr.io/<owner>/model-serve:<tag> to Azure Container Apps with scripts/azure/deploy.sh.
@@ -100,6 +115,28 @@ func (m *Pipeline) Deploy(
 		Stdout(ctx)
 }
 
+func parseDeployOutput(output string) (string, error) {
+	var info struct {
+		URL string `json:"url"`
+	}
+	if err := json.Unmarshal([]byte(output), &info); err != nil {
+		return "", fmt.Errorf("parse deploy output JSON: %w", err)
+	}
+	u, err := url.Parse(info.URL)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return "", fmt.Errorf("deploy output must include a valid HTTP(S) URL")
+	}
+	return info.URL, nil
+}
+
+func buildSmokeTestArgs(baseURL, expectedTag string) []string {
+	args := []string{"python", "-m", "bsops_the_final.serving.smoke_test", baseURL}
+	if expectedTag != "" {
+		args = append(args, expectedTag)
+	}
+	return args
+}
+
 // SmokeTest runs bsops_the_final.serving.smoke_test against a running serving endpoint.
 //
 // +cache="never"
@@ -113,15 +150,10 @@ func (m *Pipeline) SmokeTest(
 ) (string, error) {
 	dataDir := m.LoadData()
 
-	args := []string{"python", "-m", "bsops_the_final.serving.smoke_test", url}
-	if expectedTag != "" {
-		args = append(args, expectedTag)
-	}
-
 	return m.Container().
 		WithDirectory("/src/bsops_the_final", m.Source.Directory("bsops_the_final")).
 		WithDirectory("/src/data", dataDir).
 		WithEnvVariable("CACHE_BUSTER", time.Now().UTC().Format(time.RFC3339Nano)).
-		WithExec(args).
+		WithExec(buildSmokeTestArgs(url, expectedTag)).
 		Stdout(ctx)
 }

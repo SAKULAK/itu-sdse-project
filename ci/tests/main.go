@@ -54,9 +54,16 @@ func assertJSONFile(ctx context.Context, dir *dagger.Directory, path string, req
 	if err != nil {
 		return fmt.Errorf("cannot read %s: %w", path, err)
 	}
+	return validateJSONContents(contents, path, requiredKeys...)
+}
+
+func validateJSONContents(contents, path string, requiredKeys ...string) error {
 	var obj map[string]any
 	if err := json.Unmarshal([]byte(contents), &obj); err != nil {
 		return fmt.Errorf("%s contains invalid JSON: %w", path, err)
+	}
+	if obj == nil {
+		return fmt.Errorf("%s must contain a JSON object", path)
 	}
 	for _, k := range requiredKeys {
 		if _, ok := obj[k]; !ok {
